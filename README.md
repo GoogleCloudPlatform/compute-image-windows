@@ -111,6 +111,10 @@ it accepted.
 1.  Incorporate review feedback to your changes.
 1.  Accepted!
 
+After a maintainer approves your pull request on GitHub, Copybara imports it
+into Google's internal source repository for review and then exports the change
+back to this repository.
+
 ## License
 
 All files in this repository are under the
