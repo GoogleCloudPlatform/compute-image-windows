@@ -192,6 +192,35 @@ function Change-InstanceProperties {
   }
 }
 
+function Set-StorNvmeIoTimeout {
+  <#
+    .SYNOPSIS
+      Increase the inbox StorNVMe driver I/O timeout.
+    .DESCRIPTION
+      Sets the StorNVMe IoTimeoutValue to 240 seconds (default 10) so the VM
+      tolerates transient NVMe controller resets. This runs after windeploy.exe
+      because the inbox stornvme.inf resets the value to 10 when sysprep
+      reinstalls the driver, which overwrites a value set at image build time.
+  #>
+
+  $stornvme_path = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme'
+  if (-not (Test-Path $stornvme_path)) {
+    Write-Log 'StorNVMe service not found, skipping IoTimeoutValue change.'
+    return
+  }
+  $stornvme_params_path = "$stornvme_path\Parameters"
+  try {
+    if (-not (Test-Path $stornvme_params_path)) {
+      New-Item -Path $stornvme_params_path -ErrorAction Stop | Out-Null
+    }
+    New-ItemProperty -Path $stornvme_params_path -Name IoTimeoutValue -Value 240 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+    Write-Log 'StorNVMe IoTimeoutValue set to 240 seconds.'
+  }
+  catch {
+    Write-Log "Failed to set StorNVMe IoTimeoutValue: $($_.Exception.Message)" -error
+  }
+}
+
 function Configure-WinRM {
   <#
     .SYNOPSIS
@@ -277,6 +306,7 @@ if ($specialize) {
   Write-Log 'Starting sysprep specialize phase.'
 
   Change-InstanceProperties
+  Set-StorNvmeIoTimeout
   Change-InstanceName
   Configure-WinRM
 
