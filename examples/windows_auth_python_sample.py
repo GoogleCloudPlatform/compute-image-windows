@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 # Copyright 2015 Google Inc. All Rights Reserved.
 #
@@ -20,20 +20,21 @@ import datetime
 import json
 import time
 
-# PyCrypto library: https://pypi.python.org/pypi/pycrypto
-from Crypto.Cipher import PKCS1_OAEP
-from Crypto.PublicKey import RSA
-from Crypto.Util.number import long_to_bytes
+# Cryptography library: https://pypi.org/project/cryptography/
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import rsa
 
-# Google API Client Library for Python:
-# https://developers.google.com/api-client-library/python/start/get_started
-from oauth2client.client import GoogleCredentials
+# Google Auth Library and Google API Client Library for Python:
+# https://pypi.org/project/google-auth/
+# https://pypi.org/project/google-api-python-client/
+import google.auth
 from googleapiclient.discovery import build
 
 
 def GetCompute():
     """Get a compute object for communicating with the Compute Engine API."""
-    credentials = GoogleCredentials.get_application_default()
+    credentials, _ = google.auth.default()
     compute = build('compute', 'v1', credentials=credentials)
     return compute
 
@@ -47,25 +48,26 @@ def GetInstance(compute, instance, zone, project):
 
 def GetKey():
     """Get an RSA key for encryption."""
-    # This uses the PyCrypto library
-    key = RSA.generate(2048)
+    # This uses the cryptography library
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     return key
 
 
 def GetModulusExponentInBase64(key):
     """Return the public modulus and exponent for the key in bas64 encoding."""
-    mod = long_to_bytes(key.n)
-    exp = long_to_bytes(key.e)
+    numbers = key.public_key().public_numbers()
+    mod = numbers.n.to_bytes((numbers.n.bit_length() + 7) // 8, 'big')
+    exp = numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, 'big')
 
-    modulus = base64.b64encode(mod)
-    exponent = base64.b64encode(exp)
+    modulus = base64.b64encode(mod).decode('ascii')
+    exponent = base64.b64encode(exp).decode('ascii')
 
     return modulus, exponent
 
 
 def GetExpirationTimeString():
     """Return an RFC3339 UTC timestamp for 5 minutes from now."""
-    utc_now = datetime.datetime.utcnow()
+    utc_now = datetime.datetime.now(datetime.timezone.utc)
     # These metadata entries are one-time-use, so the expiration time does
     # not need to be very far in the future. In fact, one minute would
     # generally be sufficient. Five minutes allows for minor variations
@@ -87,14 +89,19 @@ def GetJsonString(user, modulus, exponent, email):
 
 def UpdateWindowsKeys(old_metadata, metadata_entry):
     """Return updated metadata contents with the new windows-keys entry."""
-    # Simply overwrites the "windows-keys" metadata entry. Production code may
-    # want to append new lines to the metadata value and remove any expired
-    # entries.
+    # Overwrites the "windows-keys" metadata entry and keeps all other entries
+    # and the metadata fingerprint. Production code may want to append new
+    # lines to the metadata value and remove any expired entries.
     new_metadata = copy.deepcopy(old_metadata)
-    new_metadata['items'] = [{
+    items = new_metadata.setdefault('items', [])
+    for item in items:
+        if item['key'] == 'windows-keys':
+            item['value'] = metadata_entry
+            return new_metadata
+    items.append({
         'key': "windows-keys",
         'value': metadata_entry
-    }]
+    })
     return new_metadata
 
 
@@ -133,9 +140,13 @@ def GetEncryptedPasswordFromSerialPort(serial_port_output, modulus):
 def DecryptPassword(encrypted_password, key):
     """Decrypt a base64 encoded encrypted password using the provided key."""
     decoded_password = base64.b64decode(encrypted_password)
-    cipher = PKCS1_OAEP.new(key)
-    password = cipher.decrypt(decoded_password)
-    return password
+    # The password is encrypted with RSA-OAEP using SHA-1.
+    password = key.decrypt(
+        decoded_password,
+        padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA1()),
+                     algorithm=hashes.SHA1(),
+                     label=None))
+    return password.decode('utf-8')
 
 
 def main(instance, zone, project, user, email):
@@ -168,10 +179,10 @@ def main(instance, zone, project, user, email):
     password = DecryptPassword(enc_password, key)
 
     # Display the username, password and IP address for the instance
-    print 'Username:   {0}'.format(user)
-    print 'Password:   {0}'.format(password)
+    print('Username:   {0}'.format(user))
+    print('Password:   {0}'.format(password))
     ip = instance_ref['networkInterfaces'][0]['accessConfigs'][0]['natIP']
-    print 'IP Address: {0}'.format(ip)
+    print('IP Address: {0}'.format(ip))
 
 
 if __name__ == '__main__':
