@@ -23,6 +23,7 @@ Set-StrictMode -Version Latest
 
 $script:kms_server = 'kms.windows.googlecloud.com'
 $script:kms_server_port = 1688
+$script:windows_app_id = '55c92734-d682-4d71-983e-d6ec3f16059f'
 
 try {
   $script:product_name = (Get-ItemProperty -Path 'HKLM:\Software\Microsoft\Windows NT\CurrentVersion' -Name ProductName).ProductName
@@ -205,6 +206,43 @@ function Verify-ActivationStatus {
   return $active
 }
 
+function Test-GceKmsLicensed {
+  <#
+    .SYNOPSIS
+      Check if Windows is already licensed through the GCE KMS server.
+    .DESCRIPTION
+      Unlike the last activation result stored in the registry, the license
+      status reported by the Software Licensing WMI provider reflects whether
+      the installation currently holds a valid license, so a rearmed or expired
+      installation is not treated as licensed.
+    .OUTPUTS
+      [bool] Is Windows licensed through the GCE KMS server.
+  #>
+
+  try {
+    $products = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter "ApplicationID='$script:windows_app_id' AND PartialProductKey IS NOT NULL" -ErrorAction Stop
+    if (-not $products) {
+      return $false
+    }
+    foreach ($product in @($products)) {
+      # LicenseStatus 1 is Licensed.
+      if ($null -ne $product -and
+          -not $product.LicenseIsAddon -and
+          $product.Description -like '*VOLUME_KMSCLIENT*' -and
+          $product.LicenseStatus -eq 1 -and
+          $product.KeyManagementServiceMachine -eq $script:kms_server -and
+          (-not $product.KeyManagementServicePort -or $product.KeyManagementServicePort -eq $script:kms_server_port)) {
+        return $true
+      }
+    }
+  }
+  catch {
+    Write-Host "Error querying the Windows license status: $_"
+    return $false
+  }
+  return $false
+}
+
 if (Test-Path "$env:ProgramFiles\Google\Compute Engine\sysprep\byol_image") {
   Write-Output 'Image imported into GCE via BYOL workflow, skipping GCE activation'
   exit
@@ -263,6 +301,13 @@ try {
 catch {
   Write-Output "Failed to identify if a Microsoft Windows PAYG license is attached. Error: $_"
   exit
+}
+
+# Re-running the script on an activated instance would otherwise send a
+# redundant activation request to the KMS server.
+if (Test-GceKmsLicensed) {
+  Write-Output 'Instance is already activated. Skipping GCE activation.'
+  return
 }
 
 [string]$license_key = $null
