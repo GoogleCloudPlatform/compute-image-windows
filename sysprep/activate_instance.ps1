@@ -316,6 +316,7 @@ if (Test-GceKmsLicensed) {
 $license_key = Get-ProductKmsClientKey
 if (-not $license_key) {
   Write-Output ("$script:product_name activations are currently not supported on GCE. Activation skipped.")
+  return
 }
 
 # Set the KMS server.
